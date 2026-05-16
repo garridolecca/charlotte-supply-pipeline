@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Charlotte MSA — 3D Supply Pipeline</title>
+  <link rel="stylesheet" href="https://js.arcgis.com/4.31/esri/themes/dark/main.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="viewDiv"></div>
+
+  <header class="brand">
+    <span class="brand-dot"></span>
+    <span class="brand-tag">CHARLOTTE MSA</span>
+    <span class="brand-sep">·</span>
+    <span class="brand-title">3D SUPPLY PIPELINE</span>
+  </header>
+
+  <div class="ctx-badge" id="ctxBadge">
+    <span class="ctx-spinner"></span>
+    <span id="ctxLabel">CALIBRATING TO OSM CONTEXT</span>
+  </div>
+
+  <section class="panel" id="filterPanel">
+    <div class="panel-head">
+      <span class="panel-eyebrow">FILTERS</span>
+      <button class="collapse" id="collapseBtn" title="Collapse">–</button>
+    </div>
+
+    <div class="panel-body">
+      <div class="group">
+        <div class="group-label"><span>STATUS</span><span class="meta" id="statusMeta"></span></div>
+        <ul class="status-list" id="statusList"></ul>
+      </div>
+
+      <div class="group">
+        <div class="group-label"><span>PRODUCT TYPE</span></div>
+        <div class="pill-row" id="productRow"></div>
+      </div>
+
+      <div class="group">
+        <div class="group-label"><span>YEAR FILTER (FROM)</span><span class="meta" id="yearMeta">ALL</span></div>
+        <div class="year-wrap">
+          <div class="year-histo" id="yearHisto"></div>
+          <div class="slider-wrap">
+            <input type="range" id="yearSlider" min="2020" max="2028" step="1" value="2020" />
+            <div class="slider-marks">
+              <span id="yearVal">All</span>
+              <span class="muted">2028</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="group-label"><span>MILE RADIUS</span></div>
+        <div class="pill-row" id="radiusRow">
+          <button class="pill" data-radius="all">All</button>
+          <button class="pill" data-radius="3 mi">3 mi</button>
+          <button class="pill" data-radius="5 mi">5 mi</button>
+          <button class="pill" data-radius="10 mi">10 mi</button>
+        </div>
+      </div>
+
+      <div class="note">
+        <strong>Height scaled to total units (sqrt)</strong><br />
+        Sites near tall OSM context rise to match. Floating dots stay visible at any zoom.<br />
+        <span class="muted">Tap a building for details.</span>
+      </div>
+    </div>
+  </section>
+
+  <footer class="stats" id="stats">
+    <div class="stat"><div class="num" id="stSites">—</div><div class="lbl">SITES</div></div>
+    <div class="stat"><div class="num" id="stUnits">—</div><div class="lbl">TOTAL UNITS</div></div>
+    <div class="stat" data-tone="completed"><div class="num" id="stComp">—</div><div class="lbl">COMPLETED</div></div>
+    <div class="stat" data-tone="uc"><div class="num" id="stUC">—</div><div class="lbl">UNDER CONSTR.</div></div>
+    <div class="stat" data-tone="pipe"><div class="num" id="stPipe">—</div><div class="lbl">PIPELINE UNITS</div></div>
+  </footer>
+
+  <div id="legendHint" class="legend-hint">Drag to rotate · Scroll to zoom · Right-click to tilt</div>
+
+  <script src="data.js"></script>
+  <script src="https://js.arcgis.com/4.31/"></script>
+  <script src="app.js"></script>
+</body>
+</html>
