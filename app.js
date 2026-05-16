@@ -580,6 +580,32 @@ require([
 
       applyFilter(); // refresh visibility now that footprints exist
       console.log("[overpass] done — matched", matched, "of", data.length);
+
+      // Hide gray OSM 3D buildings underneath our colored footprints by setting
+      // a disjoint spatial filter on the SceneLayerView. The mask is a single
+      // polygon with one ring per matched footprint.
+      if (matched > 0) {
+        try {
+          const osmLV = await view.whenLayerView(osmBuildings);
+          const maskRings = [];
+          footprintsBySite.forEach(arr =>
+            arr.forEach(g => g.geometry.rings.forEach(r => maskRings.push(r)))
+          );
+          if (maskRings.length) {
+            osmLV.filter = {
+              geometry: new Polygon({
+                rings: maskRings,
+                spatialReference: { wkid: 4326 }
+              }),
+              spatialRelationship: "disjoint"
+            };
+            console.log("[osm-mask] applied —", maskRings.length, "rings");
+          }
+        } catch (e) {
+          console.warn("[osm-mask] failed:", e);
+        }
+      }
+
       dismissBadge(`REAL FOOTPRINTS · ${matched} OF ${data.length}`);
     } catch (e) {
       console.warn("[overpass] failed:", e);
