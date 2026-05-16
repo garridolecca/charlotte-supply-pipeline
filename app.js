@@ -5,12 +5,13 @@ require([
   "esri/layers/GraphicsLayer",
   "esri/layers/SceneLayer",
   "esri/geometry/Point",
+  "esri/geometry/Polygon",
   "esri/renderers/SimpleRenderer",
   "esri/symbols/MeshSymbol3D",
   "esri/symbols/FillSymbol3DLayer",
   "esri/widgets/Legend",
   "esri/widgets/Expand"
-], (Map, SceneView, Graphic, GraphicsLayer, SceneLayer, Point,
+], (Map, SceneView, Graphic, GraphicsLayer, SceneLayer, Point, Polygon,
     SimpleRenderer, MeshSymbol3D, FillSymbol3DLayer, Legend, Expand) => {
 
   // ---------- config ----------
@@ -199,6 +200,10 @@ require([
     iconGraphics[i].geometry = new Point({ longitude: d.lon, latitude: d.lat, z: h, hasZ: true });
   }
 
+  // real OSM footprint extrusions per site (filled in later by Overpass)
+  const footprintsBySite = data.map(() => []);
+  function hasFootprint(i) { return footprintsBySite[i].length > 0; }
+
   // ---------- filtering ----------
   function matches(d) {
     if (!state.statusOn.has(d.status)) return false;
@@ -245,8 +250,11 @@ require([
     allGraphics.forEach((g, i) => {
       const d = data[i];
       const visible = matches(d);
-      g.visible = visible;
+      const useFP = hasFootprint(i);
+      // hide the cube when we have a real footprint; show it only as a fallback
+      g.visible = visible && !useFP;
       iconGraphics[i].visible = visible;
+      footprintsBySite[i].forEach(fp => fp.visible = visible);
       if (!visible || d.status === "Subject Site") return;
       sites++;
       units += d.units;
@@ -459,10 +467,123 @@ require([
         if (ctxLabel) ctxLabel.textContent = `CALIBRATING · ${Math.min(i + BATCH, data.length)} / ${data.length}`;
       }
       console.log("[osm-context] done");
-      dismissBadge(`CONTEXT TUNED · ${adjustedCount} SITES LIFTED`);
     } catch (e) {
       console.warn("[osm-context] failed:", e);
-      dismissBadge("OSM CONTEXT UNAVAILABLE");
+    }
+
+    // ----- OSM real footprints via Overpass API -----
+    // Replace cubes with actual building footprints from raw OpenStreetMap.
+    // Pipeline sites with no matching OSM building (planned/prospective) keep
+    // their cube — visually distinguishing "built" from "future".
+    try {
+      if (ctxLabel) ctxLabel.textContent = "FETCHING OSM FOOTPRINTS";
+      const FOOT_R = 75;       // meters: claim radius from each site
+      const BATCH  = 35;       // sites per Overpass query
+      const PACE_MS = 350;     // delay between batches (polite)
+
+      // Haversine distance, meters
+      const haversine = (la1, lo1, la2, lo2) => {
+        const R = 6371000, toRad = d => d * Math.PI / 180;
+        const dLa = toRad(la2 - la1), dLo = toRad(lo2 - lo1);
+        const a = Math.sin(dLa/2)**2 + Math.cos(toRad(la1))*Math.cos(toRad(la2))*Math.sin(dLo/2)**2;
+        return R * 2 * Math.asin(Math.sqrt(a));
+      };
+      const centroid = nodes => {
+        let sx = 0, sy = 0;
+        nodes.forEach(p => { sx += p.lon; sy += p.lat; });
+        return { lon: sx / nodes.length, lat: sy / nodes.length };
+      };
+
+      let matched = 0;
+      for (let i = 0; i < data.length; i += BATCH) {
+        const slice = data.slice(i, i + BATCH).map((d, k) => ({ d, idx: i + k }));
+        const queryParts = slice
+          .filter(({ d }) => d.status !== "Subject Site")
+          .map(({ d }) => `way["building"](around:${FOOT_R},${d.lat},${d.lon});`)
+          .join("");
+        if (!queryParts) continue;
+        const ql = `[out:json][timeout:30];(${queryParts});out geom tags;`;
+
+        try {
+          const res = await fetch("https://overpass-api.de/api/interpreter", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: "data=" + encodeURIComponent(ql)
+          });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const json = await res.json();
+          const buildings = (json.elements || [])
+            .filter(e => e.type === "way" && Array.isArray(e.geometry) && e.geometry.length >= 3)
+            .map(b => ({ ...b, c: centroid(b.geometry) }));
+
+          // for each site, find the closest qualifying building and extrude it
+          for (const { d, idx } of slice) {
+            if (d.status === "Subject Site") continue;
+            let best = null, bestD = Infinity;
+            for (const b of buildings) {
+              const dd = haversine(d.lat, d.lon, b.c.lat, b.c.lon);
+              if (dd <= FOOT_R && dd < bestD) { bestD = dd; best = b; }
+            }
+            if (!best) continue;
+
+            // height from OSM tags if present, else our computed height
+            let h = heights[idx];
+            const t = best.tags || {};
+            if (t.height) {
+              const m = parseFloat(t.height);
+              if (!isNaN(m) && m > 3) h = m;
+            } else if (t["building:levels"]) {
+              const lv = parseFloat(t["building:levels"]);
+              if (!isNaN(lv) && lv > 0) h = lv * 3.2;
+            }
+
+            const ring = best.geometry.map(n => [n.lon, n.lat]);
+            // ensure closed
+            const first = ring[0], last = ring[ring.length - 1];
+            if (first[0] !== last[0] || first[1] !== last[1]) ring.push(first);
+
+            const color = STATUS_COLOR[d.status] || [200,200,200];
+            const fp = new Graphic({
+              geometry: new Polygon({
+                rings: [ring],
+                spatialReference: { wkid: 4326 }
+              }),
+              symbol: {
+                type: "polygon-3d",
+                symbolLayers: [{
+                  type: "extrude",
+                  size: h,
+                  material: { color: [...color, 0.92] },
+                  edges: { type: "solid", color: [...color, 1], size: 0.6 }
+                }]
+              },
+              attributes: commonAttrs(d),
+              popupTemplate
+            });
+            footprintsBySite[idx].push(fp);
+            layer.add(fp);
+            // lift the icon to top of the real footprint height
+            setHeight(idx, h);
+            matched++;
+          }
+
+          if (ctxLabel) {
+            const done = Math.min(i + BATCH, data.length);
+            ctxLabel.textContent = `FOOTPRINTS · ${done} / ${data.length} · ${matched} MATCHED`;
+          }
+        } catch (e) {
+          console.warn("[overpass]", e);
+        }
+        // pace requests
+        await new Promise(r => setTimeout(r, PACE_MS));
+      }
+
+      applyFilter(); // refresh visibility now that footprints exist
+      console.log("[overpass] done — matched", matched, "of", data.length);
+      dismissBadge(`REAL FOOTPRINTS · ${matched} OF ${data.length}`);
+    } catch (e) {
+      console.warn("[overpass] failed:", e);
+      dismissBadge("FOOTPRINT FETCH UNAVAILABLE");
     }
   });
 });
